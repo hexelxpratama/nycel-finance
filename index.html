@@ -97,7 +97,7 @@
                 <!-- Tombol Header Kanan -->
                 <div class="flex items-center gap-2">
                     <button id="btn-toggle-sensor" class="w-9 h-9 rounded-full flex items-center justify-center border border-white/20 hover:bg-white/10 transition">
-                        <i id="icon-sensor" class="fa-regular fa-eye text-base"></i>
+                        <i id="icon-sensor" class="fa-regular fa-eye-slash text-base text-yellow-300"></i>
                     </button>
                     <button id="btn-setting" class="w-9 h-9 rounded-full flex items-center justify-center border border-white/20 hover:bg-white/10 transition">
                         <i class="fa-solid fa-gear text-base"></i>
@@ -542,7 +542,7 @@
         let kategoriList = [...defaultKategoriPengeluaran];
         let kategoriMasukList = [...defaultKategoriPemasukan];
 
-        let isSensorActive = false;
+        let isSensorActive = true;
         let isModalOpening = false;
         let chartKomposisiInstance = null;
         let chartTrenInstance = null;
@@ -571,6 +571,8 @@
             icon.className = isSensorActive ? 'fa-regular fa-eye-slash text-base text-yellow-300' : 'fa-regular fa-eye text-base';
             updateUI();
         });
+
+        applySensor();
 
         document.getElementById('input-tanggal').valueAsDate = new Date();
 
@@ -1255,11 +1257,13 @@
                 const fullLedgerContainer = document.getElementById('full-ledger-list');
                 if (!selectedDate) {
                     renderGroupedLedger(fullLedgerContainer, transaksiList);
+                    applySensor();
                     if (btnResetFilter) btnResetFilter.classList.add('hidden');
                     return;
                 }
                 const filteredList = transaksiList.filter(item => item.tanggal === selectedDate);
                 renderGroupedLedger(fullLedgerContainer, filteredList);
+                applySensor();
                 if (btnResetFilter) btnResetFilter.classList.remove('hidden');
             });
         }
@@ -1269,6 +1273,7 @@
                 if (inputFilterTanggal) inputFilterTanggal.value = '';
                 const fullLedgerContainer = document.getElementById('full-ledger-list');
                 renderGroupedLedger(fullLedgerContainer, transaksiList);
+                applySensor();
                 btnResetFilter.classList.add('hidden');
             });
         }
