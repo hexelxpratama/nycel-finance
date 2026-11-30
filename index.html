@@ -437,7 +437,7 @@
                 <form id="form-kategori" class="space-y-4">
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Nama Kategori</label>
-                        <input type="text" id="input-kat-nama" placeholder="Cth: Hiburan & Hobi" required class="w-full border-2 border-gray-100 p-3 rounded-xl font-medium text-sm focus:outline-none focus:border-blue-500">
+                        <input type="text" id="input-kat-nama" placeholder="Cth: Pendidikan Anak" required class="w-full border-2 border-gray-100 p-3 rounded-xl font-medium text-sm focus:outline-none focus:border-blue-500">
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Limit Anggaran Bulanan (Rp)</label>
@@ -502,7 +502,7 @@
     <!-- Script Utama -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
-        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc, getDocs, runTransaction } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyDbCJl5fYbf-FZJ2HEuSlqbWi8WpW2Zw0Q",
@@ -521,23 +521,40 @@
         let targetList = [];
         let dompetSaldoMap = { BCA: 0, BSI: 0, BNI: 0, BRI: 0, ShopeePay: 0, OVO: 0, Flazz: 0 };
 
-        // Kategori Default jika Firestore belum ada data
+        // Kategori bawaan: disimpan ke Firestore sekali (lihat migrasiKategori), limit 0 = Flex
         const defaultKategoriPengeluaran = [
-            { nama: 'Kebutuhan', limit: 2000000, icon: 'fa-house', tipe: 'keluar' },
-            { nama: 'Keinginan', limit: 1500000, icon: 'fa-sparkles', tipe: 'keluar' },
-            { nama: 'Keluarga & Sosial', limit: 500000, icon: 'fa-users', tipe: 'keluar' },
-            { nama: 'Pengembangan Diri', limit: 300000, icon: 'fa-graduation-cap', tipe: 'keluar' },
-            { nama: 'Masa Depan', limit: 0, icon: 'fa-piggy-bank', tipe: 'keluar' }
-        ];
+            { id: 'kat-tempat-tinggal', nama: 'Tempat Tinggal & Tagihan', icon: 'fa-house' },
+            { id: 'kat-makanan', nama: 'Makanan & Minuman', icon: 'fa-utensils' },
+            { id: 'kat-kebutuhan-harian', nama: 'Kebutuhan Harian', icon: 'fa-basket-shopping' },
+            { id: 'kat-transportasi', nama: 'Transportasi', icon: 'fa-car' },
+            { id: 'kat-cicilan', nama: 'Cicilan & Utang', icon: 'fa-credit-card' },
+            { id: 'kat-kesehatan', nama: 'Kesehatan & Asuransi', icon: 'fa-heart-pulse' },
+            { id: 'kat-tabungan', nama: 'Tabungan', icon: 'fa-piggy-bank' },
+            { id: 'kat-hiburan', nama: 'Hiburan & Gaya Hidup', icon: 'fa-gamepad' },
+            { id: 'kat-sosial', nama: 'Sosial & Amal', icon: 'fa-hand-holding-heart' }
+        ].map((k, i) => ({ ...k, limit: 0, tipe: 'keluar', urutan: i }));
 
         const defaultKategoriPemasukan = [
-            { nama: 'Gaji', tipe: 'masuk' },
-            { nama: 'Sampingan', tipe: 'masuk' },
-            { nama: 'Bonus', tipe: 'masuk' },
-            { nama: 'Jualan', tipe: 'masuk' },
-            { nama: 'Penyesuaian Saldo', tipe: 'masuk' },
-            { nama: 'Lainnya', tipe: 'masuk' }
-        ];
+            { id: 'kat-gaji', nama: 'Gaji', icon: 'fa-money-bill-wave' },
+            { id: 'kat-sampingan', nama: 'Sampingan', icon: 'fa-briefcase' },
+            { id: 'kat-bonus', nama: 'Bonus', icon: 'fa-gift' },
+            { id: 'kat-jualan', nama: 'Jualan', icon: 'fa-store' },
+            { id: 'kat-penyesuaian', nama: 'Penyesuaian Saldo', icon: 'fa-scale-balanced' },
+            { id: 'kat-lainnya', nama: 'Lainnya', icon: 'fa-ellipsis' }
+        ].map((k, i) => ({ ...k, tipe: 'masuk', urutan: i }));
+
+        const semuaKategoriDefault = [...defaultKategoriPengeluaran, ...defaultKategoriPemasukan];
+
+        const kategoriDihapus = ['Kebutuhan', 'Keinginan', 'Keluarga & Sosial', 'Pengembangan Diri', 'Masa Depan', 'Hiburan & Hobi'];
+
+        // Dokumen lama yang harus dibuang: kategori yang dihapus, atau duplikat nama kategori bawaan
+        const isKategoriUsang = (k) => {
+            if (semuaKategoriDefault.some(d => d.id === k.id)) return false;
+            const nama = (k.nama || '').trim().toLowerCase();
+            const tipe = k.tipe === 'masuk' ? 'masuk' : 'keluar';
+            return (tipe === 'keluar' && kategoriDihapus.some(n => n.toLowerCase() === nama)) ||
+                semuaKategoriDefault.some(d => d.tipe === tipe && d.nama.toLowerCase() === nama);
+        };
 
         let kategoriList = [...defaultKategoriPengeluaran];
         let kategoriMasukList = [...defaultKategoriPemasukan];
@@ -580,17 +597,10 @@
             const select = document.getElementById('input-kategori-anggaran');
             if (!select) return;
             const tipe = document.querySelector('input[name="tipe"]:checked')?.value || 'keluar';
-            select.innerHTML = '';
-
-            if (tipe === 'masuk') {
-                kategoriMasukList.forEach(k => {
-                    select.innerHTML += `<option value="${k.nama}">${k.nama}</option>`;
-                });
-            } else {
-                kategoriList.forEach(k => {
-                    select.innerHTML += `<option value="${k.nama}">${k.nama}</option>`;
-                });
-            }
+            const dipilih = select.value;
+            const daftar = tipe === 'masuk' ? kategoriMasukList : kategoriList;
+            select.innerHTML = daftar.map(k => `<option value="${k.nama}">${k.nama}</option>`).join('');
+            if (daftar.some(k => k.nama === dipilih)) select.value = dipilih;
         };
 
         const renderTargetDropdown = () => {
@@ -895,7 +905,9 @@
 
             const labels = Object.keys(katTotals);
             const dataValues = Object.values(katTotals);
-            const colors = ['#2563eb', '#f59e0b', '#ef4444', '#10b981', '#8b5cf6', '#6b7280'];
+            const palette = ['#2563eb', '#f59e0b', '#ef4444', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1', '#14b8a6', '#a16207'];
+            // 'Lainnya' selalu abu-abu
+            const colors = labels.map((lbl, i) => lbl === 'Lainnya' ? '#6b7280' : palette[i % palette.length]);
 
             const ctxDonut = document.getElementById('chartKomposisi').getContext('2d');
             if (chartKomposisiInstance) chartKomposisiInstance.destroy();
@@ -920,7 +932,7 @@
                 const pct = totalKeluarBulanIni > 0 ? Math.round((val / totalKeluarBulanIni) * 100) : 0;
                 legendContainer.innerHTML += `
                     <div class="flex items-center gap-1.5">
-                        <span class="w-2.5 h-2.5 rounded-full" style="background-color: ${colors[idx % colors.length]}"></span>
+                        <i class="fa-solid ${kategoriList.find(k => k.nama === lbl)?.icon || (lbl === 'Lainnya' ? 'fa-ellipsis' : 'fa-tag')} w-3.5 flex-shrink-0 text-center" style="color: ${colors[idx]}"></i>
                         <span class="truncate">${lbl}: <b>${pct}%</b></span>
                     </div>
                 `;
@@ -1188,7 +1200,7 @@
             if (anggaranContainer) anggaranContainer.innerHTML = '';
 
             kategoriList.forEach(k => {
-                totalBudget += k.limit;
+                totalBudget += k.limit || 0;
                 const terpakai = transaksiList
                     .filter(t => t.kategori === k.nama && t.tipe === 'keluar')
                     .reduce((sum, t) => sum + Math.abs(t.nominal), 0);
@@ -1206,7 +1218,7 @@
                                     <h4 class="text-xs font-bold text-gray-800">${k.nama}</h4>
                                     <p class="text-[10px] text-gray-400 font-medium">
                                         <span class="format-money" data-value="${terpakai}">${formatRupiah(terpakai)}</span> / 
-                                        <span class="format-money" data-value="${k.limit}">${k.limit > 0 ? formatRupiah(k.limit) : 'Flex'}</span>
+                                        ${k.limit > 0 ? `<span class="format-money" data-value="${k.limit}">${formatRupiah(k.limit)}</span>` : '<span>Flex</span>'}
                                     </p>
                                 </div>
                             </div>
@@ -1485,25 +1497,43 @@
             updateUI();
         });
 
+        // MIGRASI KATEGORI: jalan sekali untuk semua perangkat, ditandai dokumen penanda.
+        // Penanda sengaja tanpa field timestamp supaya tidak ikut terbaca query kategori.
+        const migrasiKategori = async () => {
+            const penandaRef = doc(db, "kategori", "_migrasi-v2");
+            const semua = await getDocs(collection(db, "kategori"));
+            const usang = semua.docs.filter(d => isKategoriUsang({ ...d.data(), id: d.id }));
+
+            await runTransaction(db, async (trx) => {
+                if ((await trx.get(penandaRef)).exists()) return;
+
+                usang.forEach(d => trx.delete(d.ref));
+                semuaKategoriDefault.forEach(({ id, ...data }) => {
+                    trx.set(doc(db, "kategori", id), { ...data, timestamp: serverTimestamp() });
+                });
+                trx.set(penandaRef, { selesai: true });
+            });
+        };
+
         // REAL-TIME LISTENER KATEGORI
         onSnapshot(query(collection(db, "kategori"), orderBy("timestamp", "asc")), (snapshot) => {
-            const customKatKeluar = [];
-            const customKatMasuk = [];
+            let data = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
 
-            snapshot.forEach(doc => {
-                const data = { id: doc.id, ...doc.data() };
-                if (data.tipe === 'masuk') {
-                    customKatMasuk.push(data);
-                } else {
-                    customKatKeluar.push(data);
-                }
-            });
+            // Selama migrasi belum berhasil (mis. offline), tampilkan daftar bawaan dari kode
+            if (!data.some(k => semuaKategoriDefault.some(d => d.id === k.id))) {
+                data = [...semuaKategoriDefault, ...data.filter(k => !isKategoriUsang(k))];
+            }
 
-            kategoriList = [...defaultKategoriPengeluaran, ...customKatKeluar];
-            kategoriMasukList = [...defaultKategoriPemasukan, ...customKatMasuk];
-            
+            // Kategori bawaan sesuai urutan, kategori buatan sendiri setelahnya
+            data.sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999));
+
+            kategoriList = data.filter(k => k.tipe !== 'masuk');
+            kategoriMasukList = data.filter(k => k.tipe === 'masuk');
+
             updateUI();
         });
+
+        migrasiKategori().catch(err => console.error("Migrasi kategori gagal:", err));
     </script>
 </body>
 </html>
